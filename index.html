@@ -101,8 +101,9 @@ const hands = [0,1].map(i => {
   return {ctrl, mesh, anchor:null, normal:null};
 });
 
+let pushing = false;
 const vel = new THREE.Vector3(), clock = new THREE.Clock();
-const ARM = 1.3, RADIUS = 0.09;                         // change ARM for longer arms
+const ARM = 1.6, RADIUS = 0.09;                         // change ARM for longer arms
 
 renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.033);
@@ -112,7 +113,7 @@ renderer.setAnimationLoop(() => {
     for (const h of hands) {
       const local = h.ctrl.position.clone().sub(camera.position).multiplyScalar(ARM).add(camera.position);
       const want = local.clone().add(rig.position);
-      if (h.anchor && (want.clone().sub(h.anchor).dot(h.normal) > 0.02 || want.distanceTo(h.anchor) > 0.6)) h.anchor = null;
+      if (h.anchor && (want.clone().sub(h.anchor).dot(h.normal) > 0.001 || want.distanceTo(h.anchor) > 0.6)) h.anchor = null;
       if (!h.anchor) {
         const p = want.clone(), n = collide(p, RADIUS);
         if (n) { h.anchor = p; h.normal = n; }
@@ -124,8 +125,11 @@ renderer.setAnimationLoop(() => {
     if (touching) {
       move.divideScalar(touching);
       rig.position.add(move);
-      vel.lerp(move.divideScalar(dt), 0.3).clampLength(0, 7);
+      vel.lerp(move.divideScalar(dt), 0.6).clampLength(0, 8);
+      pushing = true;
     } else {
+      if (pushing && vel.length() > 1) vel.multiplyScalar(1.25).clampLength(0, 8);   // jump boost
+      pushing = false;
       vel.y -= 9.8 * dt;
       rig.position.addScaledVector(vel, dt);
     }
@@ -138,7 +142,7 @@ renderer.setAnimationLoop(() => {
         rig.position.add(p.sub(before));
         const into = vel.dot(n);
         if (into < 0) vel.addScaledVector(n, -into);
-        if (n.y > 0.7) vel.multiplyScalar(0.9);
+        if (n.y > 0.7) vel.multiplyScalar(0.97);
       }
     }
     if (rig.position.y < -10) { rig.position.set(0,0,0); vel.set(0,0,0); }
