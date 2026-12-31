@@ -110,7 +110,8 @@ const ARM = 1.6, RADIUS = 0.09;                         // change ARM for longer
 // ---- player model ----
 const S = 0.17;                                         // model size
 let me = null, twin = null;
-hands.forEach((h,i) => { h.side = i; h.ctrl.addEventListener('connected', e => h.side = e.data.handedness === 'right' ? 1 : 0); });
+hands.forEach((h,i) => { h.side = i; h.curl = [0,0,0];
+  h.ctrl.addEventListener('connected', e => { h.side = e.data.handedness === 'right' ? 1 : 0; h.pad = e.data.gamepad; }); });
 function body(source, scale){
   const root = new THREE.Group(), m = clone(source);
   m.rotation.y = Math.PI/2; m.scale.setScalar(scale); root.add(m); scene.add(root);
@@ -118,8 +119,23 @@ function body(source, scale){
   const get = n => m.getObjectByName(n);
   const arms = [['Left_arm_start_05','Left_arm_end_06','Hand_07'], ['Right_Arm_Start_020','Right_Arm_End_021','Right_hand_022']]
     .map(a => a.map(get));
-  const bones = arms.flatMap(a => a.slice(0,2));
-  return {root, m, arms, bones, head: get('Head_Bone_03'), rest: bones.map(b => b.quaternion.clone())};
+  root.updateMatrixWorld(true);
+  // fingers for each hand, in order: pointer (trigger), second (grip), thumb (A / X)
+  const fingers = [['011_012 012_013 013_014 014_015', '007_08 008_09 009_010 010_011', '015_016 016_017 017_00 018_018'],
+                   ['023_023 024_024 025_025 026_026', '027_027 028_028 029_029 030_030', '031_031 032_032 033_033 034_034']]
+    .map(hand => hand.map(f => {
+      const chain = f.split(' ').map(n => get('Bone' + n));
+      const at = chain.map(b => b.getWorldPosition(new THREE.Vector3()));
+      return chain.slice(1).map((bone, k) => {
+        const dir = (at[k+2] || at[k+1]).clone().sub(at[k+2] ? at[k+1] : at[k]);
+        const axis = dir.cross(new THREE.Vector3(0,-1,0)).normalize()                // bend towards the palm
+          .applyQuaternion(bone.getWorldQuaternion(new THREE.Quaternion()).invert());
+        return {bone, axis};
+      });
+    }));
+  const bones = [...arms.flat(), ...fingers.flat(2).map(j => j.bone)];
+  const wrist = arms.map(a => a[2].getWorldQuaternion(new THREE.Quaternion()));   // hand angle before posing
+  return {root, m, arms, fingers, wrist, bones, head: get('Head_Bone_03'), rest: bones.map(b => b.quaternion.clone())};
 }
 new GLTFLoader().load('model.glb', g => {
   me = body(g.scene, S); me.m.position.set(0, -1.5*S, 0.08); me.head.scale.setScalar(0.001);   // hide own head
@@ -145,7 +161,22 @@ function pose(){
   me.root.rotation.y = Math.atan2(-look.x, -look.z);
   me.bones.forEach((b,i) => b.quaternion.copy(me.rest[i]));
   me.root.updateMatrixWorld(true);
-  if (renderer.xr.isPresenting) for (const h of hands) reach(me.arms[h.side], h.mesh.position.clone().add(rig.position));
+  if (renderer.xr.isPresenting) for (const h of hands) {
+    reach(me.arms[h.side], h.mesh.position.clone().add(rig.position));
+    // turn the hand with the controller
+    const hand = me.arms[h.side][2];
+    const turn = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,0,1), h.side ? -Math.PI/2 : Math.PI/2);
+    const want = h.ctrl.quaternion.clone().multiply(turn).multiply(me.wrist[h.side]);
+    hand.quaternion.copy(hand.parent.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(want));
+    hand.updateMatrixWorld(true);
+    // bend fingers: trigger, grip, A or X
+    const b = h.pad ? h.pad.buttons : [];
+    [b[0]?.value || 0, b[1]?.value || 0, b[4]?.pressed ? 1 : 0].forEach((press, f) => {
+      h.curl[f] += (press - h.curl[f]) * 0.4;
+      for (const j of me.fingers[h.side][f])
+        j.bone.quaternion.multiply(new THREE.Quaternion().setFromAxisAngle(j.axis, h.curl[f] * (f === 2 ? 0.6 : 0.9)));
+    });
+  }
   twin.bones.forEach((b,i) => b.quaternion.copy(me.bones[i].quaternion));
 }
 
@@ -178,7 +209,7 @@ renderer.setAnimationLoop(() => {
       rig.position.addScaledVector(vel, dt);
     }
     // keep head and body out of blocks
-    for (const drop of [0, 0.3]) {
+    for (const drop of [0, 0.25, 0.45, 0.58]) {   // head down to belly
       const p = rig.position.clone().add(camera.position);
       p.y -= drop;
       const before = p.clone(), n = collide(p, 0.15);
