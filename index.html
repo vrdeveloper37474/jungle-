@@ -24,7 +24,7 @@ document.body.append(renderer.domElement, VRButton.createButton(renderer));
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x15181a);
 scene.fog = new THREE.Fog(0x15181a, 8, 35);
-scene.add(new THREE.HemisphereLight(0xffffff, 0x555a60, 0.8));
+scene.add(new THREE.HemisphereLight(0xffffff, 0x555a60, 1.3));
 const camera = new THREE.PerspectiveCamera(75, innerWidth/innerHeight, 0.05, 200);
 camera.position.set(0, 1.6, 0);
 const rig = new THREE.Group();
@@ -95,7 +95,7 @@ function sweep(from, p, r){
 }
 // ---- ceiling light panels ----
 const panels = [];
-const lamps = [0,1,2,3].map(() => { const l = new THREE.PointLight(0xf2f6ff, 14, 11); scene.add(l); return l; });
+const lamps = [0,1,2,3].map(() => { const l = new THREE.PointLight(0xf2f6ff, 30, 14); scene.add(l); return l; });
 const RED = new THREE.Color(1,0.1,0.06), WHITE = new THREE.Color(1,1,1), OFF = new THREE.Color(0.05,0.05,0.05);
 const lit = [];                                         // the panel and glow layers
 const near2 = (p,x,z,r) => Math.hypot(p.x-x, p.z-z) < r;
@@ -107,7 +107,7 @@ function lightPanels(time){                             // colours, and flicker
     p.color = color;
     for (const mesh of lit) { mesh.setColorAt(i, color); mesh.instanceColor.needsUpdate = true; }
   });
-  lamps.forEach(l => { if (l.panel) { l.color.copy(l.panel.color); l.intensity = l.panel.color === OFF ? 0 : 14; } });
+  lamps.forEach(l => { if (l.panel) { l.color.copy(l.panel.color); l.intensity = l.panel.color === OFF ? 0 : 30; } });
 }
 function ceilingAt(x,z){
   const ray = new THREE.Ray(new THREE.Vector3(x, 0.5, z), new THREE.Vector3(0,1,0)), hit = new THREE.Vector3();
