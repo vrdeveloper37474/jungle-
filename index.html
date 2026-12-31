@@ -8,7 +8,7 @@
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}</script>
 </head>
 <body>
-<p>Open in Quest Browser and tap ENTER VR. Push the ground with your hands.<br><small>Chimp model by <a style="color:#fff" href="https://sketchfab.com/3d-models/gorilla-tag-type-chimp-player-model-3cd55335037b4519a77f389c8a530232">CartoonsFR</a>, <a style="color:#fff" href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>, posed by this game.</small></p>
+<p>Open in Quest Browser and tap ENTER VR. Push the ground with your hands.<br><small>Map by <a style="color:#fff" href="https://sketchfab.com/3d-models/free-facility-map-for-you-gtag-fan-game-d6520ed151084cc5bde34cc2928e9b24">gunnersmith890</a> (CC BY 4.0, scaled and recoloured).<br>Chimp model by <a style="color:#fff" href="https://sketchfab.com/3d-models/gorilla-tag-type-chimp-player-model-3cd55335037b4519a77f389c8a530232">CartoonsFR</a>, <a style="color:#fff" href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>, posed by this game.</small></p>
 <script type="module">
 import * as THREE from 'three';
 import {GLTFLoader} from 'https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/loaders/GLTFLoader.js';
@@ -22,10 +22,10 @@ renderer.xr.addEventListener('sessionstart', () => renderer.xr.getSession().upda
 document.body.append(renderer.domElement, VRButton.createButton(renderer));
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x07100d);
-scene.fog = new THREE.Fog(0x07100d, 4, 24);
-scene.add(new THREE.HemisphereLight(0xffffff, 0x335522, 0.6));
-for (const [x,z,c] of [[-6,-6,0xff2a1a],[7,3,0x33ff99]]) {
+scene.background = new THREE.Color(0x15181a);
+scene.fog = new THREE.Fog(0x15181a, 8, 35);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x777777, 1.8));
+for (const [x,z,c] of [[-9,-1,0xffffff],[14,-10,0xffffff]]) {
   const l = new THREE.PointLight(c, 25, 14);
   l.position.set(x,3,z); scene.add(l);
 }
@@ -40,53 +40,104 @@ camera.position.set(0, 1.6, 0);
 const rig = new THREE.Group();
 rig.add(camera);
 scene.add(rig);
-const torch = new THREE.SpotLight(0xfff1d0, 40, 20, 0.5, 0.6);
+const torch = new THREE.SpotLight(0xffffff, 45, 22, 0.75, 1);
 torch.target.position.set(0,0,-1);
 camera.add(torch, torch.target);
 
-const boxes = [];
-function tiles(w,h,d){
-  const t = new THREE.CanvasTexture(cv);
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.repeat.set(Math.max(1, Math.round(Math.max(w,d)/2)), Math.max(1, Math.round(Math.max(h, Math.min(w,d))/2)));
-  t.colorSpace = THREE.SRGBColorSpace;
-  return t;
+// ---- facility map ----
+const SIZE = 7, FLOOR = 0.31;                           // map scale, raw floor depth
+const SPAWN = new THREE.Vector3(-9.1, 0.05, -0.7);
+const grid = new Map(), CELL = 2;
+let ready = false;
+function addTriangle(t){
+  const lo = i => Math.floor(Math.min(t.a[i], t.b[i], t.c[i]) / CELL);
+  const hi = i => Math.floor(Math.max(t.a[i], t.b[i], t.c[i]) / CELL);
+  for (let x = lo('x'); x <= hi('x'); x++) for (let z = lo('z'); z <= hi('z'); z++) {
+    const k = x+','+z;
+    if (!grid.has(k)) grid.set(k, []);
+    grid.get(k).push(t);
+  }
 }
-function block(x,y,z,w,h,d,color){
-  const m = new THREE.Mesh(new THREE.BoxGeometry(w,h,d), new THREE.MeshLambertMaterial({color, map: tiles(w,h,d)}));
-  m.position.set(x,y,z);
-  scene.add(m);
-  boxes.push(new THREE.Box3().setFromObject(m));
+function near(x0,x1,z0,z1){
+  const found = new Set();
+  for (let x = Math.floor(x0/CELL); x <= Math.floor(x1/CELL); x++)
+    for (let z = Math.floor(z0/CELL); z <= Math.floor(z1/CELL); z++)
+      for (const t of grid.get(x+','+z) || []) found.add(t);
+  return found;
 }
-block(0,-0.5,0, 30,1,30, 0x4a8c3a);                     // ground
-for (const s of [-15,15]) { block(s,3,0,1,6,30,0x6b5b4b); block(0,3,s,30,6,1,0x6b5b4b); }
-for (const [x,z,h] of [[-4,-5,3],[5,-4,4],[-6,4,5],[6,6,3],[0,-10,5]]) {
-  block(x,h/2,z, 0.8,h,0.8, 0x7a4a24);                  // trunk
-  block(x,h+0.2,z, 3,0.4,3, 0x2f6b2a);                  // treetop platform
-}
-block(2,0.4,-3, 2,0.8,2, 0x888888);
-block(4,0.9,-1, 1.5,1.8,1.5, 0x999999);
-
-// Push a sphere out of any block; returns the surface direction if it touched
+// Push a sphere out of the walls; returns the surface direction if it touched
 function collide(p, r){
   let normal = null;
-  for (const b of boxes) {
-    const c = b.clampPoint(p, new THREE.Vector3());
-    const n = p.clone().sub(c);
-    let d = n.length();
-    if (d >= r) continue;
-    if (d > 0) n.divideScalar(d);
-    else {                                              // centre is inside the block
-      let best = Infinity;
-      for (const a of ['x','y','z']) for (const [dist,sign] of [[p[a]-b.min[a],-1],[b.max[a]-p[a],1]])
-        if (dist < best) { best = dist; n.set(0,0,0)[a] = sign; }
-      d = -best;
-    }
-    p.addScaledVector(n, r - d);
+  const c = new THREE.Vector3();
+  for (const t of near(p.x-r, p.x+r, p.z-r, p.z+r)) {
+    t.closestPointToPoint(p, c);
+    const n = p.clone().sub(c), d = n.length();
+    if (d >= r || d < 1e-6) continue;
+    p.addScaledVector(n.divideScalar(d), r - d);
     normal = n;
   }
   return normal;
 }
+// Stop a sphere that is moving from -> p so it can't pass through a wall
+function sweep(from, p, r){
+  const dir = p.clone().sub(from), len = dir.length();
+  if (len > 1e-6) {
+    const ray = new THREE.Ray(from, dir.divideScalar(len)), hit = new THREE.Vector3();
+    let best = len, normal = null;
+    for (const t of near(Math.min(from.x,p.x), Math.max(from.x,p.x), Math.min(from.z,p.z), Math.max(from.z,p.z))) {
+      if (!ray.intersectTriangle(t.a, t.b, t.c, false, hit)) continue;
+      const d = hit.distanceTo(from);
+      if (d < best) { best = d; normal = t.getNormal(new THREE.Vector3()); }
+    }
+    if (normal) {
+      if (normal.dot(dir) > 0) normal.negate();
+      p.copy(from).addScaledVector(dir, best).addScaledVector(normal, r);
+      collide(p, r);
+      return normal;
+    }
+  }
+  return collide(p, r);
+}
+new GLTFLoader().load('map.glb', g => {
+  g.scene.updateMatrixWorld(true);
+  g.scene.traverse(o => {
+    if (!o.isMesh) return;
+    const geo = (o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone()).applyMatrix4(o.matrixWorld);
+    geo.scale(SIZE, SIZE, SIZE).translate(0, FLOOR*SIZE, 0);
+    const pos = geo.attributes.position, uv = [], col = [], floorIdx = [], otherIdx = [], wallIdx = [];
+    for (let i = 0; i < pos.count; i += 3) {
+      const t = new THREE.Triangle(...[0,1,2].map(k => new THREE.Vector3().fromBufferAttribute(pos, i+k)));
+      const n = t.getNormal(new THREE.Vector3());
+      const flat = Math.abs(n.y) > 0.7, isFloor = flat && t.a.y < 0.5;
+      const color = new THREE.Color(isFloor ? 0xffffff : flat ? 0x3a3f42 : 0xcccccc);
+      (isFloor ? floorIdx : flat ? otherIdx : wallIdx).push(i, i+1, i+2);
+      for (const v of [t.a, t.b, t.c]) {
+        const size = isFloor ? 5 : flat ? 2 : 3;                  // metres per picture
+        uv.push((flat || Math.abs(n.z) > Math.abs(n.x) ? v.x : v.z)/size, (flat ? v.z : v.y)/size);
+        col.push(color.r, color.g, color.b);
+      }
+      addTriangle(t);
+    }
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    geo.computeVertexNormals();
+    const tex = new THREE.CanvasTexture(cv);
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.colorSpace = THREE.SRGBColorSpace;
+    const concrete = new THREE.TextureLoader().load('floor.jpg');
+    concrete.wrapS = concrete.wrapT = THREE.RepeatWrapping; concrete.colorSpace = THREE.SRGBColorSpace;
+    concrete.anisotropy = 4;
+    const wall = new THREE.TextureLoader().load('wall.jpg');
+    wall.wrapS = wall.wrapT = THREE.RepeatWrapping; wall.colorSpace = THREE.SRGBColorSpace;
+    wall.anisotropy = 4;
+    geo.setIndex([...otherIdx, ...floorIdx, ...wallIdx]);
+    geo.addGroup(0, otherIdx.length, 0);
+    geo.addGroup(otherIdx.length, floorIdx.length, 1);
+    geo.addGroup(otherIdx.length + floorIdx.length, wallIdx.length, 2);
+    scene.add(new THREE.Mesh(geo, [tex, concrete, wall].map(map => new THREE.MeshPhongMaterial({map, vertexColors: true, side: THREE.DoubleSide, specular: 0x777777, shininess: 20}))));
+  });
+  rig.position.copy(SPAWN);
+  ready = true;
+}, undefined, () => document.querySelector('p').textContent = 'map.glb is missing. Upload it next to index.html.');
 
 const hands = [0,1].map(i => {
   const ctrl = renderer.xr.getControllerGrip(i);
@@ -103,7 +154,7 @@ const hands = [0,1].map(i => {
   return {ctrl, mesh, anchor:null, normal:null};
 });
 
-let pushing = false;
+let pushing = false, lastHead = null;
 const vel = new THREE.Vector3(), clock = new THREE.Clock();
 const ARM = 1.6, RADIUS = 0.09;                         // change ARM for longer arms
 
@@ -139,7 +190,7 @@ function body(source, scale){
 }
 new GLTFLoader().load('model.glb', g => {
   me = body(g.scene, S); me.m.position.set(0, -1.5*S, 0.08); me.head.scale.setScalar(0.001);   // hide own head
-  twin = body(g.scene, 0.3); twin.root.position.set(-2, 2.7*0.3, -3); twin.root.rotation.y = Math.PI + 0.5;
+  twin = body(g.scene, 0.3); twin.root.position.set(SPAWN.x - 1.2, 2.7*0.3, SPAWN.z - 2); twin.root.rotation.y = Math.PI + 0.5;
   hands.forEach(h => h.mesh.visible = false);
 }, undefined, () => document.querySelector('p').textContent = 'model.glb is missing. Upload it next to index.html.');
 
@@ -182,7 +233,7 @@ function pose(){
 
 renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.033);
-  if (renderer.xr.isPresenting && dt > 0) {
+  if (ready && renderer.xr.isPresenting && dt > 0) {
     const move = new THREE.Vector3();
     let touching = 0;
     for (const h of hands) {
@@ -190,7 +241,7 @@ renderer.setAnimationLoop(() => {
       const want = local.clone().add(rig.position);
       if (h.anchor && (want.clone().sub(h.anchor).dot(h.normal) > 0.001 || want.distanceTo(h.anchor) > 0.6)) h.anchor = null;
       if (!h.anchor) {
-        const p = want.clone(), n = collide(p, RADIUS);
+        const p = want.clone(), n = sweep(rig.position.clone().add(camera.position), p, RADIUS);
         if (n) { h.anchor = p; h.normal = n; }
       }
       if (h.anchor) { move.add(h.anchor.clone().sub(want)); touching++; }
@@ -209,10 +260,14 @@ renderer.setAnimationLoop(() => {
       rig.position.addScaledVector(vel, dt);
     }
     // keep head and body out of blocks
+    const moved = rig.position.clone().add(camera.position).distanceTo(lastHead || rig.position);
+    if (moved > 1.5) lastHead = null;
     for (const drop of [0, 0.25, 0.45, 0.58]) {   // head down to belly
       const p = rig.position.clone().add(camera.position);
       p.y -= drop;
-      const before = p.clone(), n = collide(p, 0.15);
+      const before = p.clone();
+      const head = rig.position.clone().add(camera.position);
+      const n = sweep(drop ? head : (lastHead || head), p, 0.15);
       if (n) {
         rig.position.add(p.sub(before));
         const into = vel.dot(n);
@@ -220,7 +275,8 @@ renderer.setAnimationLoop(() => {
         if (n.y > 0.7) vel.multiplyScalar(0.97);
       }
     }
-    if (rig.position.y < -10) { rig.position.set(0,0,0); vel.set(0,0,0); }
+    lastHead = rig.position.clone().add(camera.position);
+    if (rig.position.y < -10) { rig.position.copy(SPAWN); vel.set(0,0,0); lastHead = null; }
   }
   pose();
   renderer.render(scene, camera);
