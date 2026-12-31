@@ -25,6 +25,16 @@ const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x15181a);
 scene.fog = new THREE.Fog(0x15181a, 8, 35);
 scene.add(new THREE.HemisphereLight(0xffffff, 0x555a60, 0.8));
+const camera = new THREE.PerspectiveCamera(75, innerWidth/innerHeight, 0.05, 200);
+camera.position.set(0, 1.6, 0);
+const rig = new THREE.Group();
+rig.add(camera);
+scene.add(rig);
+const cv = document.createElement('canvas'); cv.width = cv.height = 128;   // speckle picture for ceilings
+const g2 = cv.getContext('2d');
+for (let x=0;x<128;x+=4) for (let y=0;y<128;y+=4) {
+  const v = 130 + Math.random()*100 | 0; g2.fillStyle = `rgb(${v},${v},${v})`; g2.fillRect(x,y,4,4);
+}
 const torch = new THREE.SpotLight(0xffffff, 12, 18, 0.7, 1);
 torch.target.position.set(0,0,-1);
 camera.add(torch, torch.target);
