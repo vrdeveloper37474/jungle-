@@ -24,23 +24,8 @@ document.body.append(renderer.domElement, VRButton.createButton(renderer));
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x15181a);
 scene.fog = new THREE.Fog(0x15181a, 8, 35);
-scene.add(new THREE.HemisphereLight(0xffffff, 0x777777, 1.8));
-for (const [x,z,c] of [[-9,-1,0xffffff],[14,-10,0xffffff]]) {
-  const l = new THREE.PointLight(c, 25, 14);
-  l.position.set(x,3,z); scene.add(l);
-}
-const cv = document.createElement('canvas'); cv.width = cv.height = 128;
-const g = cv.getContext('2d');
-for (let x=0;x<128;x+=4) for (let y=0;y<128;y+=4) {
-  const v = 130 + Math.random()*100 | 0; g.fillStyle = `rgb(${v},${v},${v})`; g.fillRect(x,y,4,4);
-}
-g.strokeStyle = '#333'; g.lineWidth = 6; g.strokeRect(0,0,128,128);
-const camera = new THREE.PerspectiveCamera(75, innerWidth/innerHeight, 0.05, 200);
-camera.position.set(0, 1.6, 0);
-const rig = new THREE.Group();
-rig.add(camera);
-scene.add(rig);
-const torch = new THREE.SpotLight(0xffffff, 45, 22, 0.75, 1);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x555a60, 0.8));
+const torch = new THREE.SpotLight(0xffffff, 12, 18, 0.7, 1);
 torch.target.position.set(0,0,-1);
 camera.add(torch, torch.target);
 
@@ -98,6 +83,67 @@ function sweep(from, p, r){
   }
   return collide(p, r);
 }
+// ---- ceiling light panels ----
+const panels = [];
+const lamps = [0,1,2,3].map(() => { const l = new THREE.PointLight(0xf2f6ff, 14, 11); scene.add(l); return l; });
+const RED = new THREE.Color(1,0.1,0.06), WHITE = new THREE.Color(1,1,1), OFF = new THREE.Color(0.05,0.05,0.05);
+const lit = [];                                         // the panel and glow layers
+const near2 = (p,x,z,r) => Math.hypot(p.x-x, p.z-z) < r;
+function lightPanels(time){                             // colours, and flicker
+  panels.forEach((p,i) => {
+    let color = p.style === 'red' ? RED : p.style === 'dark' ? OFF : WHITE;
+    if (p.style === 'flicker' && Math.sin(time*13 + i) + Math.sin(time*31 + i*7) < 0.3) color = OFF;
+    if (color === p.color) return;
+    p.color = color;
+    for (const mesh of lit) { mesh.setColorAt(i, color); mesh.instanceColor.needsUpdate = true; }
+  });
+  lamps.forEach(l => { if (l.panel) { l.color.copy(l.panel.color); l.intensity = l.panel.color === OFF ? 0 : 14; } });
+}
+function ceilingAt(x,z){
+  const ray = new THREE.Ray(new THREE.Vector3(x, 0.5, z), new THREE.Vector3(0,1,0)), hit = new THREE.Vector3();
+  let best = null;
+  for (const t of near(x,x,z,z))
+    if (ray.intersectTriangle(t.a, t.b, t.c, false, hit) && (best === null || hit.y < best)) best = hit.y;
+  return best;
+}
+function addPanels(){
+  for (let x = -36; x < 34; x += 0.5) for (let z = -39; z < 39; z += 0.5) {
+    if (panels.some(p => Math.hypot(p.x-x, p.z-z) < 3.5)) continue;
+    const y = ceilingAt(x,z);
+    // only where a whole panel fits under a flat ceiling
+    if (y === null || ![[-.7,-.7],[.7,-.7],[-.7,.7],[.7,.7]].every(([a,b]) => Math.abs((ceilingAt(x+a,z+b) ?? 99) - y) < 0.05)) continue;
+    panels.push(new THREE.Vector3(x,y,z));
+  }
+  panels.forEach((p,i) => {
+    p.style = near2(p,14,-10.5,7) || near2(p,-12,25,7) ? 'red'     // two red rooms
+      : near2(p,7,21,7) ? 'dark'                                   // one dark stretch
+      : i % 6 === 3 && !near2(p,SPAWN.x,SPAWN.z,6) ? 'flicker' : 'white';
+  });
+  const glow = document.createElement('canvas'); glow.width = glow.height = 64;
+  const c = glow.getContext('2d'), fade = c.createRadialGradient(32,32,8,32,32,32);
+  fade.addColorStop(0,'rgba(220,235,255,0.55)'); fade.addColorStop(1,'rgba(220,235,255,0)');
+  c.fillStyle = fade; c.fillRect(0,0,64,64);
+  const layers = [                                      // size, gap below ceiling, material
+    [1.25, 0.01, new THREE.MeshBasicMaterial({color:0x2a2d30})],
+    [1.1,  0.02, new THREE.MeshBasicMaterial({color:0xffffff, fog:false})],
+    [2.6,  0.03, new THREE.MeshBasicMaterial({map:new THREE.CanvasTexture(glow), transparent:true, depthWrite:false, blending:THREE.AdditiveBlending})]];
+  const m = new THREE.Matrix4();
+  for (const [size, gap, mat] of layers) {
+    const mesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(size,size).rotateX(Math.PI/2), mat, panels.length);
+    panels.forEach((p,i) => mesh.setMatrixAt(i, m.makeTranslation(p.x, p.y-gap, p.z)));
+    mesh.frustumCulled = false; scene.add(mesh);
+    if (size !== 1.25) lit.push(mesh);                   // the frame stays grey
+  }
+}
+let nextLamps = 0;
+function moveLamps(){                                   // real light only from the nearest panels
+  if (--nextLamps > 0 || !panels.length) return;
+  nextLamps = 15;
+  const head = rig.position.clone().add(camera.position);
+  const close = [...panels].sort((a,b) => a.distanceToSquared(head) - b.distanceToSquared(head));
+  lamps.forEach((l,i) => { if (close[i]) { l.panel = close[i]; l.position.copy(close[i]).y -= 0.45; } });
+}
+
 new GLTFLoader().load('map.glb', g => {
   g.scene.updateMatrixWorld(true);
   g.scene.traverse(o => {
@@ -109,7 +155,7 @@ new GLTFLoader().load('map.glb', g => {
       const t = new THREE.Triangle(...[0,1,2].map(k => new THREE.Vector3().fromBufferAttribute(pos, i+k)));
       const n = t.getNormal(new THREE.Vector3());
       const flat = Math.abs(n.y) > 0.7, isFloor = flat && t.a.y < 0.5;
-      const color = new THREE.Color(isFloor ? 0xffffff : flat ? 0x3a3f42 : 0xcccccc);
+      const color = new THREE.Color(isFloor ? 0xffffff : flat ? 0x1c1e20 : 0xcccccc);
       (isFloor ? floorIdx : flat ? otherIdx : wallIdx).push(i, i+1, i+2);
       for (const v of [t.a, t.b, t.c]) {
         const size = isFloor ? 5 : flat ? 2 : 3;                  // metres per picture
@@ -135,6 +181,7 @@ new GLTFLoader().load('map.glb', g => {
     geo.addGroup(otherIdx.length + floorIdx.length, wallIdx.length, 2);
     scene.add(new THREE.Mesh(geo, [tex, concrete, wall].map(map => new THREE.MeshPhongMaterial({map, vertexColors: true, side: THREE.DoubleSide, specular: 0x777777, shininess: 20}))));
   });
+  addPanels();
   rig.position.copy(SPAWN);
   ready = true;
 }, undefined, () => document.querySelector('p').textContent = 'map.glb is missing. Upload it next to index.html.');
@@ -279,6 +326,8 @@ renderer.setAnimationLoop(() => {
     if (rig.position.y < -10) { rig.position.copy(SPAWN); vel.set(0,0,0); lastHead = null; }
   }
   pose();
+  moveLamps();
+  lightPanels(performance.now()/1000);
   renderer.render(scene, camera);
 });
 </script>
