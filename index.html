@@ -27,9 +27,6 @@ for (const [x,z,c] of [[-6,-6,0xff2a1a],[7,3,0x33ff99]]) {
   const l = new THREE.PointLight(c, 25, 14);
   l.position.set(x,3,z); scene.add(l);
 }
-const torch = new THREE.SpotLight(0xfff1d0, 40, 20, 0.5, 0.6);
-torch.target.position.set(0,0,-1);
-camera.add(torch, torch.target);
 const cv = document.createElement('canvas'); cv.width = cv.height = 128;
 const g = cv.getContext('2d');
 for (let x=0;x<128;x+=4) for (let y=0;y<128;y+=4) {
@@ -41,6 +38,9 @@ camera.position.set(0, 1.6, 0);
 const rig = new THREE.Group();
 rig.add(camera);
 scene.add(rig);
+const torch = new THREE.SpotLight(0xfff1d0, 40, 20, 0.5, 0.6);
+torch.target.position.set(0,0,-1);
+camera.add(torch, torch.target);
 
 const boxes = [];
 function tiles(w,h,d){
